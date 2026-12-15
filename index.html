@@ -33,7 +33,7 @@
     .header span { color: var(--tg-theme-hint-color, #888); }
     .header b { color: var(--tg-theme-text-color, #000); }
     #gameCanvas {
-      background-color: #f5f5dc; /* бежевый фон */
+      background-color: #f5f5dc;
       border-radius: 12px;
       box-shadow: 0 4px 15px rgba(0,0,0,0.15);
     }
@@ -64,7 +64,6 @@
     .down { grid-column: 2; grid-row: 2; }
     .right { grid-column: 3; grid-row: 2; }
 
-    /* Экран меню / Game Over */
     .overlay {
       position: absolute;
       top: 0; left: 0; right: 0; bottom: 0;
@@ -116,7 +115,6 @@
     <button class="btn right" id="btnRight">→</button>
   </div>
 
-  <!-- Меню выбора сложности -->
   <div class="overlay active" id="menuScreen">
     <h2>🐍 Змейка</h2>
     <p style="margin-bottom:20px;opacity:0.8;">Выбери уровень сложности</p>
@@ -125,7 +123,6 @@
     <button class="btn-menu hard" data-level="hard">🔴 Сложно</button>
   </div>
 
-  <!-- Экран Game Over -->
   <div class="overlay" id="gameOverScreen">
     <h2>Game Over!</h2>
     <div class="score-display">Твой счёт: <b id="finalScore">0</b></div>
@@ -135,7 +132,6 @@
   </div>
 
   <script>
-    // === АВТОИНВАЛИДАЦИЯ КЭША ===
     if (!sessionStorage.getItem('cacheBusted')) {
       sessionStorage.setItem('cacheBusted', 'true');
       const url = new URL(window.location.href);
@@ -143,12 +139,10 @@
       window.location.replace(url.toString());
     }
 
-    // === TELEGRAM API ===
     const tg = window.Telegram.WebApp;
     tg.ready();
     tg.expand();
 
-    // === ЗВУКИ (Web Audio API, без внешних файлов) ===
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     const audioCtx = new AudioCtx();
 
@@ -170,7 +164,6 @@
       [400, 300, 200, 100].forEach((f, i) => setTimeout(() => playTone(f, 0.2, 'square', 0.1), i * 150));
     }
 
-    // === НАСТРОЙКИ ИГРЫ ===
     const CELL_SIZE = 15;
     const GRID_SIZE = 20;
     const CANVAS_SIZE = CELL_SIZE * GRID_SIZE;
@@ -181,7 +174,6 @@
       hard:   { speed: 90,  obstacles: 6, rocks: 3, logs: 3 }
     };
 
-    // === СОСТОЯНИЕ ===
     const canvas = document.getElementById('gameCanvas');
     const ctx = canvas.getContext('2d');
     canvas.width = CANVAS_SIZE;
@@ -195,7 +187,7 @@
     const finalRecordEl = document.getElementById('finalRecord');
 
     let snake = [];
-    let visualSnake = []; // для плавной интерполяции
+    let visualSnake = [];
     let food = {x: 0, y: 0};
     let obstacles = [];
     let dx = 1, dy = 0;
@@ -214,7 +206,6 @@
 
     recordEl.textContent = record;
 
-    // === УТИЛИТЫ ===
     function updateSpeed() {
       const speedups = Math.floor(score / 5);
       currentInterval = baseInterval * Math.pow(0.75, speedups);
@@ -284,7 +275,6 @@
       return false;
     }
 
-    // === ОТРИСОВКА ===
     function drawStrawberry(x, y) {
       const px = x * CELL_SIZE + CELL_SIZE / 2;
       const py = y * CELL_SIZE + CELL_SIZE / 2;
@@ -333,19 +323,35 @@
     }
 
     function drawSnake() {
-      // Плавная интерполяция: визуальные позиции стремятся к логическим
       const lerpSpeed = 0.25;
+      
+      // FIX 2: Синхронизация длины визуального массива
       if (visualSnake.length !== snake.length) {
-        // Добавляем/удаляем сегменты
         while (visualSnake.length < snake.length) {
           const last = visualSnake[visualSnake.length - 1] || snake[0];
           visualSnake.push({ x: last.x, y: last.y });
         }
         visualSnake.length = snake.length;
       }
+
       for (let i = 0; i < snake.length; i++) {
-        visualSnake[i].x += (snake[i].x - visualSnake[i].x) * lerpSpeed;
-        visualSnake[i].y += (snake[i].y - visualSnake[i].y) * lerpSpeed;
+        let diffX = snake[i].x - visualSnake[i].x;
+        let diffY = snake[i].y - visualSnake[i].y;
+        
+        // FIX 1: Обработка телепорта через край карты
+        if (diffX > GRID_SIZE / 2) diffX -= GRID_SIZE;
+        if (diffX < -GRID_SIZE / 2) diffX += GRID_SIZE;
+        if (diffY > GRID_SIZE / 2) diffY -= GRID_SIZE;
+        if (diffY < -GRID_SIZE / 2) diffY += GRID_SIZE;
+
+        visualSnake[i].x += diffX * lerpSpeed;
+        visualSnake[i].y += diffY * lerpSpeed;
+
+        // Нормализация координат визуальной змейки
+        if (visualSnake[i].x < 0) visualSnake[i].x += GRID_SIZE;
+        if (visualSnake[i].x >= GRID_SIZE) visualSnake[i].x -= GRID_SIZE;
+        if (visualSnake[i].y < 0) visualSnake[i].y += GRID_SIZE;
+        if (visualSnake[i].y >= GRID_SIZE) visualSnake[i].y -= GRID_SIZE;
       }
 
       snake.forEach((seg, i) => {
@@ -409,7 +415,6 @@
       });
     }
 
-    // === ИГРОВОЙ ЦИКЛ ===
     function gameLoop(timestamp) {
       if (isGameOver) return;
       if (!lastFrameTime) lastFrameTime = timestamp;
@@ -432,7 +437,13 @@
         snake.unshift(head);
 
         if (checkObstacleCollision(head)) {
-          snake.length = Math.max(3, Math.ceil(snake.length / 2));
+          // FIX 2: Если змейка слишком короткая — Game Over
+          if (snake.length <= 3) {
+            endGame();
+            return;
+          }
+          snake.length = Math.ceil(snake.length / 2);
+          visualSnake.length = snake.length; // Синхронизируем визуальный массив
           playHit();
           if (navigator.vibrate) navigator.vibrate(50);
           tg.HapticFeedback?.impactOccurred('medium');
@@ -453,7 +464,6 @@
 
       if (eatTimer > 0) { eatTimer--; if (eatTimer === 0) isEating = false; }
 
-      // Бежевый фон
       ctx.fillStyle = '#f5f5dc';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -509,9 +519,8 @@
       animationId = requestAnimationFrame(gameLoop);
     }
 
-    // === УПРАВЛЕНИЕ ===
     function setDirection(ndx, ndy) {
-      if (ndx === -dx && ndy === -dy) return; // нельзя развернуться на 180
+      if (ndx === -dx && ndy === -dy) return;
       nextDx = ndx; nextDy = ndy;
     }
 
@@ -527,7 +536,6 @@
       if (e.key === 'ArrowRight') setDirection(1, 0);
     });
 
-    // === СВАЙПЫ ===
     let touchStartX = 0, touchStartY = 0;
     canvas.addEventListener('touchstart', (e) => {
       touchStartX = e.touches[0].clientX;
@@ -539,7 +547,7 @@
       const dx = e.changedTouches[0].clientX - touchStartX;
       const dy = e.changedTouches[0].clientY - touchStartY;
       const absDx = Math.abs(dx), absDy = Math.abs(dy);
-      if (Math.max(absDx, absDy) < 20) return; // слишком короткий свайп
+      if (Math.max(absDx, absDy) < 20) return;
       if (absDx > absDy) {
         setDirection(dx > 0 ? 1 : -1, 0);
       } else {
@@ -548,7 +556,6 @@
       e.preventDefault();
     }, { passive: false });
 
-    // === МЕНЮ ===
     document.querySelectorAll('.btn-menu[data-level]').forEach(btn => {
       btn.onclick = () => resetGame(btn.dataset.level);
     });
@@ -558,7 +565,6 @@
       menuScreen.classList.add('active');
     };
 
-    // Разблокировка аудио по первому касанию (требование браузеров)
     document.addEventListener('touchstart', () => { if (audioCtx.state === 'suspended') audioCtx.resume(); }, { once: true });
     document.addEventListener('click', () => { if (audioCtx.state === 'suspended') audioCtx.resume(); }, { once: true });
   </script>
