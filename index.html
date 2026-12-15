@@ -18,7 +18,7 @@
       justify-content: center;
       min-height: 100vh;
       overflow: hidden;
-      touch-action: none; /* Отключаем зум и скролл на мобильных */
+      touch-action: none;
     }
     .header {
       font-size: 20px;
@@ -56,7 +56,6 @@
     .down { grid-column: 2; grid-row: 2; }
     .right { grid-column: 3; grid-row: 2; }
 
-    /* Экран проигрыша */
     #gameOverScreen {
       position: absolute;
       top: 0; left: 0; right: 0; bottom: 0;
@@ -102,71 +101,242 @@
     const gameOverScreen = document.getElementById('gameOverScreen');
     const finalScoreEl = document.getElementById('finalScore');
 
-    const gridSize = 15;
-    const tileCount = canvas.width / gridSize;
+    const CELL_SIZE = 15;
+    const GRID_SIZE = 20;
     
     let snake = [{x: 10, y: 10}];
     let food = {x: 15, y: 15};
-    let dx = 0, dy = 0;
+    let dx = 1, dy = 0;
+    let nextDx = 1, nextDy = 0;
     let score = 0;
-    let gameInterval;
     let isGameOver = false;
+    let isEating = false;
+    let eatTimer = 0;
+    
+    // Скорость: начальный интервал 240мс, уменьшается на 25% каждые 5 очков
+    let baseInterval = 240;
+    let currentInterval = baseInterval;
+    let lastMoveTime = 0;
 
-    function drawGame() {
-      if (isGameOver) return;
-
-      // Движение
-      const head = {x: snake[0].x + dx, y: snake[0].y + dy};
-
-      // Проверка столкновений со стенами
-      if (head.x < 0 || head.x >= tileCount || head.y < 0 || head.y >= tileCount) {
-        return endGame();
-      }
-      // Проверка столкновений с собой
-      for (let i = 0; i < snake.length; i++) {
-        if (head.x === snake[i].x && head.y === snake[i].y) {
-          return endGame();
-        }
-      }
-
-      snake.unshift(head);
-
-      // Проверка еды
-      if (head.x === food.x && head.y === food.y) {
-        score++;
-        scoreEl.textContent = score;
-        if (navigator.vibrate) navigator.vibrate(10);
-        tg.HapticFeedback?.impactOccurred('light');
-        placeFood();
-      } else {
-        snake.pop();
-      }
-
-      // Отрисовка
-      ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--tg-theme-secondary-bg-color').trim() || '#f0f0f0';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      ctx.fillStyle = '#4caf50';
-      snake.forEach(part => ctx.fillRect(part.x * gridSize, part.y * gridSize, gridSize - 2, gridSize - 2));
-
-      ctx.fillStyle = '#ff5252';
-      ctx.fillRect(food.x * gridSize, food.y * gridSize, gridSize - 2, gridSize - 2);
+    function updateSpeed() {
+      const speedups = Math.floor(score / 5);
+      currentInterval = baseInterval * Math.pow(0.75, speedups);
     }
 
     function placeFood() {
-      food = {
-        x: Math.floor(Math.random() * tileCount),
-        y: Math.floor(Math.random() * tileCount)
-      };
-      // Не спавнить еду на змейке
-      for (let part of snake) {
-        if (part.x === food.x && part.y === food.y) placeFood();
+      let newFood;
+      do {
+        newFood = {
+          x: Math.floor(Math.random() * GRID_SIZE),
+          y: Math.floor(Math.random() * GRID_SIZE)
+        };
+      } while (snake.some(seg => seg.x === newFood.x && seg.y === newFood.y));
+      food = newFood;
+    }
+
+    function drawStrawberry(x, y) {
+      const px = x * CELL_SIZE + CELL_SIZE / 2;
+      const py = y * CELL_SIZE + CELL_SIZE / 2;
+      const size = CELL_SIZE * 0.7;
+      
+      // Клубничка (красное тело)
+      ctx.fillStyle = '#ff4757';
+      ctx.beginPath();
+      ctx.arc(px, py + 2, size, 0, Math.PI * 2);
+      ctx.fill();
+      
+      // Листочки (зелёные)
+      ctx.fillStyle = '#2ed573';
+      ctx.beginPath();
+      ctx.ellipse(px - 3, py - 4, 3, 2, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(px + 3, py - 4, 3, 2, 0.5, 0, Math.PI * 2);
+      ctx.fill();
+      
+      // Семечки (жёлтые точки)
+      ctx.fillStyle = '#ffa502';
+      ctx.beginPath();
+      ctx.arc(px - 2, py, 1, 0, Math.PI * 2);
+      ctx.arc(px + 2, py, 1, 0, Math.PI * 2);
+      ctx.arc(px, py + 3, 1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawSnake() {
+      snake.forEach((seg, i) => {
+        const px = seg.x * CELL_SIZE + CELL_SIZE / 2;
+        const py = seg.y * CELL_SIZE + CELL_SIZE / 2;
+        const radius = CELL_SIZE * 0.45;
+        
+        // Тело змеи (градиент от тёмно-зелёного к светлому)
+        const gradient = ctx.createRadialGradient(px, py, 0, px, py, radius);
+        gradient.addColorStop(0, '#7bed9f');
+        gradient.addColorStop(1, '#2ed573');
+        
+        ctx.fillStyle = gradient;
+        ctx.beginPath();
+        ctx.arc(px, py, radius, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Голова
+        if (i === 0) {
+          // Глазки
+          ctx.fillStyle = '#fff';
+          const eyeOffset = 4;
+          const eyeSize = 3;
+          
+          if (dx === 1) { // вправо
+            ctx.beginPath();
+            ctx.arc(px + 3, py - eyeOffset, eyeSize, 0, Math.PI * 2);
+            ctx.arc(px + 3, py + eyeOffset, eyeSize, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Зрачки
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(px + 4, py - eyeOffset, 1.5, 0, Math.PI * 2);
+            ctx.arc(px + 4, py + eyeOffset, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Язычок
+            if (isEating) {
+              ctx.strokeStyle = '#ff4757';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.moveTo(px + 6, py);
+              ctx.lineTo(px + 10, py);
+              ctx.stroke();
+            }
+          } else if (dx === -1) { // влево
+            ctx.beginPath();
+            ctx.arc(px - 3, py - eyeOffset, eyeSize, 0, Math.PI * 2);
+            ctx.arc(px - 3, py + eyeOffset, eyeSize, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(px - 4, py - eyeOffset, 1.5, 0, Math.PI * 2);
+            ctx.arc(px - 4, py + eyeOffset, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            if (isEating) {
+              ctx.strokeStyle = '#ff4757';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.moveTo(px - 6, py);
+              ctx.lineTo(px - 10, py);
+              ctx.stroke();
+            }
+          } else if (dy === -1) { // вверх
+            ctx.beginPath();
+            ctx.arc(px - eyeOffset, py - 3, eyeSize, 0, Math.PI * 2);
+            ctx.arc(px + eyeOffset, py - 3, eyeSize, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(px - eyeOffset, py - 4, 1.5, 0, Math.PI * 2);
+            ctx.arc(px + eyeOffset, py - 4, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            if (isEating) {
+              ctx.strokeStyle = '#ff4757';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.moveTo(px, py - 6);
+              ctx.lineTo(px, py - 10);
+              ctx.stroke();
+            }
+          } else if (dy === 1) { // вниз
+            ctx.beginPath();
+            ctx.arc(px - eyeOffset, py + 3, eyeSize, 0, Math.PI * 2);
+            ctx.arc(px + eyeOffset, py + 3, eyeSize, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(px - eyeOffset, py + 4, 1.5, 0, Math.PI * 2);
+            ctx.arc(px + eyeOffset, py + 4, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            if (isEating) {
+              ctx.strokeStyle = '#ff4757';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.moveTo(px, py + 6);
+              ctx.lineTo(px, py + 10);
+              ctx.stroke();
+            }
+          }
+        }
+      });
+    }
+
+    function gameLoop(timestamp) {
+      if (isGameOver) return;
+      
+      if (timestamp - lastMoveTime > currentInterval) {
+        // Применяем следующее направление
+        dx = nextDx;
+        dy = nextDy;
+        
+        // Новая позиция головы
+        const head = {x: snake[0].x + dx, y: snake[0].y + dy};
+        
+        // Проход сквозь стены
+        if (head.x < 0) head.x = GRID_SIZE - 1;
+        if (head.x >= GRID_SIZE) head.x = 0;
+        if (head.y < 0) head.y = GRID_SIZE - 1;
+        if (head.y >= GRID_SIZE) head.y = 0;
+        
+        // Проверка столкновения с собой
+        if (snake.some(seg => seg.x === head.x && seg.y === head.y)) {
+          endGame();
+          return;
+        }
+        
+        snake.unshift(head);
+        
+        // Проверка еды
+        if (head.x === food.x && head.y === food.y) {
+          score++;
+          scoreEl.textContent = score;
+          updateSpeed();
+          
+          // Анимация поедания
+          isEating = true;
+          eatTimer = 10;
+          
+          if (navigator.vibrate) navigator.vibrate(10);
+          tg.HapticFeedback?.impactOccurred('light');
+          
+          placeFood();
+        } else {
+          snake.pop();
+        }
+        
+        lastMoveTime = timestamp;
       }
+      
+      // Уменьшаем таймер анимации
+      if (eatTimer > 0) {
+        eatTimer--;
+        if (eatTimer === 0) isEating = false;
+      }
+      
+      // Отрисовка
+      ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--tg-theme-secondary-bg-color').trim() || '#f0f0f0';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      
+      drawStrawberry(food.x, food.y);
+      drawSnake();
+      
+      requestAnimationFrame(gameLoop);
     }
 
     function endGame() {
       isGameOver = true;
-      clearInterval(gameInterval);
       finalScoreEl.textContent = score;
       gameOverScreen.style.display = 'flex';
       
@@ -176,32 +346,34 @@
 
     function resetGame() {
       snake = [{x: 10, y: 10}];
-      dx = 1; dy = 0; // Начинаем движение вправо
+      dx = 1; dy = 0;
+      nextDx = 1; nextDy = 0;
       score = 0;
       scoreEl.textContent = score;
       isGameOver = false;
+      isEating = false;
+      eatTimer = 0;
+      currentInterval = baseInterval;
       gameOverScreen.style.display = 'none';
       tg.MainButton.hide();
       placeFood();
-      clearInterval(gameInterval);
-      gameInterval = setInterval(drawGame, 120);
+      lastMoveTime = performance.now();
+      requestAnimationFrame(gameLoop);
     }
 
-    // Управление кнопками
-    document.getElementById('btnUp').onclick = () => { if (dy !== 1) { dx = 0; dy = -1; } };
-    document.getElementById('btnDown').onclick = () => { if (dy !== -1) { dx = 0; dy = 1; } };
-    document.getElementById('btnLeft').onclick = () => { if (dx !== 1) { dx = -1; dy = 0; } };
-    document.getElementById('btnRight').onclick = () => { if (dx !== -1) { dx = 1; dy = 0; } };
+    // Управление
+    document.getElementById('btnUp').onclick = () => { if (dy !== 1) { nextDx = 0; nextDy = -1; } };
+    document.getElementById('btnDown').onclick = () => { if (dy !== -1) { nextDx = 0; nextDy = 1; } };
+    document.getElementById('btnLeft').onclick = () => { if (dx !== 1) { nextDx = -1; nextDy = 0; } };
+    document.getElementById('btnRight').onclick = () => { if (dx !== -1) { nextDx = 1; nextDy = 0; } };
 
-    // Управление с клавиатуры (для теста на ПК)
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowUp' && dy !== 1) { dx = 0; dy = -1; }
-      if (e.key === 'ArrowDown' && dy !== -1) { dx = 0; dy = 1; }
-      if (e.key === 'ArrowLeft' && dx !== 1) { dx = -1; dy = 0; }
-      if (e.key === 'ArrowRight' && dx !== -1) { dx = 1; dy = 0; }
+      if (e.key === 'ArrowUp' && dy !== 1) { nextDx = 0; nextDy = -1; }
+      if (e.key === 'ArrowDown' && dy !== -1) { nextDx = 0; nextDy = 1; }
+      if (e.key === 'ArrowLeft' && dx !== 1) { nextDx = -1; nextDy = 0; }
+      if (e.key === 'ArrowRight' && dx !== -1) { nextDx = 1; nextDy = 0; }
     });
 
-    // Кнопка Telegram MainButton
     tg.MainButton.onClick(() => resetGame());
 
     // Старт
