@@ -9,10 +9,9 @@
   <title>Змейка в Telegram</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      margin: 0;
-      padding: 0;
-      background-color: var(--tg-theme-bg-color, #fff);
+      background-color: var(--tg-theme-bg-color, #f5f5dc);
       color: var(--tg-theme-text-color, #000);
       font-family: -apple-system, BlinkMacSystemFont, sans-serif;
       display: flex;
@@ -22,23 +21,28 @@
       min-height: 100vh;
       overflow: hidden;
       touch-action: none;
+      user-select: none;
     }
     .header {
-      font-size: 20px;
+      font-size: 18px;
       font-weight: bold;
-      margin-bottom: 15px;
+      margin-bottom: 10px;
+      display: flex;
+      gap: 20px;
     }
+    .header span { color: var(--tg-theme-hint-color, #888); }
+    .header b { color: var(--tg-theme-text-color, #000); }
     #gameCanvas {
-      background-color: var(--tg-theme-secondary-bg-color, #f0f0f0);
-      border-radius: 10px;
-      box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+      background-color: #f5f5dc; /* бежевый фон */
+      border-radius: 12px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.15);
     }
     .controls {
-      margin-top: 20px;
+      margin-top: 15px;
       display: grid;
       grid-template-columns: 60px 60px 60px;
       grid-template-rows: 60px 60px;
-      gap: 10px;
+      gap: 8px;
     }
     .btn {
       background-color: var(--tg-theme-button-color, #3390ec);
@@ -52,31 +56,56 @@
       justify-content: center;
       cursor: pointer;
       user-select: none;
+      -webkit-tap-highlight-color: transparent;
     }
-    .btn:active { opacity: 0.7; }
+    .btn:active { opacity: 0.7; transform: scale(0.95); }
     .up { grid-column: 2; grid-row: 1; }
     .left { grid-column: 1; grid-row: 2; }
     .down { grid-column: 2; grid-row: 2; }
     .right { grid-column: 3; grid-row: 2; }
 
-    #gameOverScreen {
+    /* Экран меню / Game Over */
+    .overlay {
       position: absolute;
       top: 0; left: 0; right: 0; bottom: 0;
-      background: rgba(0,0,0,0.8);
+      background: rgba(0,0,0,0.85);
       display: none;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       color: #fff;
       z-index: 10;
+      padding: 20px;
+      text-align: center;
     }
-    #gameOverScreen h2 { font-size: 32px; margin-bottom: 10px; }
-    #finalScore { font-size: 48px; font-weight: bold; color: #4caf50; margin-bottom: 30px; }
+    .overlay.active { display: flex; }
+    .overlay h2 { font-size: 32px; margin-bottom: 10px; }
+    .overlay .score-display { font-size: 20px; margin-bottom: 8px; }
+    .overlay .record { font-size: 16px; color: #ffd700; margin-bottom: 25px; }
+    .overlay .btn-menu {
+      background: var(--tg-theme-button-color, #3390ec);
+      color: #fff;
+      border: none;
+      padding: 14px 24px;
+      border-radius: 10px;
+      font-size: 16px;
+      font-weight: 600;
+      margin: 6px;
+      min-width: 200px;
+      cursor: pointer;
+    }
+    .overlay .btn-menu:active { opacity: 0.7; }
+    .overlay .btn-menu.easy { background: #4caf50; }
+    .overlay .btn-menu.normal { background: #ff9800; }
+    .overlay .btn-menu.hard { background: #f44336; }
   </style>
 </head>
 <body>
 
-  <div class="header">Счёт: <span id="score">0</span></div>
+  <div class="header">
+    <div><span>Счёт:</span> <b id="score">0</b></div>
+    <div><span>Рекорд:</span> <b id="record">0</b></div>
+  </div>
   
   <canvas id="gameCanvas" width="300" height="300"></canvas>
 
@@ -87,14 +116,26 @@
     <button class="btn right" id="btnRight">→</button>
   </div>
 
-  <div id="gameOverScreen">
+  <!-- Меню выбора сложности -->
+  <div class="overlay active" id="menuScreen">
+    <h2>🐍 Змейка</h2>
+    <p style="margin-bottom:20px;opacity:0.8;">Выбери уровень сложности</p>
+    <button class="btn-menu easy" data-level="easy">🟢 Легко</button>
+    <button class="btn-menu normal" data-level="normal">🟡 Нормально</button>
+    <button class="btn-menu hard" data-level="hard">🔴 Сложно</button>
+  </div>
+
+  <!-- Экран Game Over -->
+  <div class="overlay" id="gameOverScreen">
     <h2>Game Over!</h2>
-    <div>Твой результат:</div>
-    <div id="finalScore">0</div>
+    <div class="score-display">Твой счёт: <b id="finalScore">0</b></div>
+    <div class="record">🏆 Рекорд: <b id="finalRecord">0</b></div>
+    <button class="btn-menu normal" id="btnPlayAgain">Играть снова</button>
+    <button class="btn-menu" id="btnToMenu" style="background:#666;">В меню</button>
   </div>
 
   <script>
-    // Автоматическая инвалидация кэша
+    // === АВТОИНВАЛИДАЦИЯ КЭША ===
     if (!sessionStorage.getItem('cacheBusted')) {
       sessionStorage.setItem('cacheBusted', 'true');
       const url = new URL(window.location.href);
@@ -102,33 +143,78 @@
       window.location.replace(url.toString());
     }
 
+    // === TELEGRAM API ===
     const tg = window.Telegram.WebApp;
     tg.ready();
     tg.expand();
 
-    const canvas = document.getElementById('gameCanvas');
-    const ctx = canvas.getContext('2d');
-    const scoreEl = document.getElementById('score');
-    const gameOverScreen = document.getElementById('gameOverScreen');
-    const finalScoreEl = document.getElementById('finalScore');
+    // === ЗВУКИ (Web Audio API, без внешних файлов) ===
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const audioCtx = new AudioCtx();
 
+    function playTone(freq, duration, type = 'sine', volume = 0.15) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    function playEat() { playTone(600, 0.1, 'sine', 0.1); setTimeout(() => playTone(900, 0.1, 'sine', 0.1), 80); }
+    function playHit() { playTone(150, 0.3, 'sawtooth', 0.15); }
+    function playGameOver() {
+      [400, 300, 200, 100].forEach((f, i) => setTimeout(() => playTone(f, 0.2, 'square', 0.1), i * 150));
+    }
+
+    // === НАСТРОЙКИ ИГРЫ ===
     const CELL_SIZE = 15;
     const GRID_SIZE = 20;
-    
-    let snake = [{x: 10, y: 10}];
-    let food = {x: 15, y: 15};
+    const CANVAS_SIZE = CELL_SIZE * GRID_SIZE;
+
+    const LEVELS = {
+      easy:   { speed: 200, obstacles: 2, rocks: 1, logs: 1 },
+      normal: { speed: 140, obstacles: 4, rocks: 2, logs: 2 },
+      hard:   { speed: 90,  obstacles: 6, rocks: 3, logs: 3 }
+    };
+
+    // === СОСТОЯНИЕ ===
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = CANVAS_SIZE;
+    canvas.height = CANVAS_SIZE;
+
+    const scoreEl = document.getElementById('score');
+    const recordEl = document.getElementById('record');
+    const menuScreen = document.getElementById('menuScreen');
+    const gameOverScreen = document.getElementById('gameOverScreen');
+    const finalScoreEl = document.getElementById('finalScore');
+    const finalRecordEl = document.getElementById('finalRecord');
+
+    let snake = [];
+    let visualSnake = []; // для плавной интерполяции
+    let food = {x: 0, y: 0};
     let obstacles = [];
     let dx = 1, dy = 0;
     let nextDx = 1, nextDy = 0;
     let score = 0;
+    let record = parseInt(localStorage.getItem('snakeRecord') || '0');
     let isGameOver = false;
     let isEating = false;
     let eatTimer = 0;
-    
-    let baseInterval = 240;
-    let currentInterval = baseInterval;
+    let currentLevel = 'normal';
+    let baseInterval = 140;
+    let currentInterval = 140;
     let lastMoveTime = 0;
+    let lastFrameTime = 0;
+    let animationId = null;
 
+    recordEl.textContent = record;
+
+    // === УТИЛИТЫ ===
     function updateSpeed() {
       const speedups = Math.floor(score / 5);
       currentInterval = baseInterval * Math.pow(0.75, speedups);
@@ -153,20 +239,14 @@
 
     function generateObstacles() {
       obstacles = [];
-      // 2 камня (1 клетка)
-      for (let i = 0; i < 2; i++) {
+      const cfg = LEVELS[currentLevel];
+      for (let i = 0; i < cfg.rocks; i++) {
         let pos;
-        do {
-          pos = {
-            x: Math.floor(Math.random() * GRID_SIZE),
-            y: Math.floor(Math.random() * GRID_SIZE),
-            type: 'rock'
-          };
-        } while (isOccupied(pos));
+        do { pos = { x: Math.floor(Math.random() * GRID_SIZE), y: Math.floor(Math.random() * GRID_SIZE), type: 'rock' }; }
+        while (isOccupied(pos));
         obstacles.push(pos);
       }
-      // 2 бревна (2 клетки)
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; i < cfg.logs; i++) {
         let pos;
         do {
           pos = {
@@ -185,20 +265,15 @@
 
     function placeFood() {
       let newFood;
-      do {
-        newFood = {
-          x: Math.floor(Math.random() * GRID_SIZE),
-          y: Math.floor(Math.random() * GRID_SIZE)
-        };
-      } while (isOccupied(newFood));
+      do { newFood = { x: Math.floor(Math.random() * GRID_SIZE), y: Math.floor(Math.random() * GRID_SIZE) }; }
+      while (isOccupied(newFood));
       food = newFood;
     }
 
     function checkObstacleCollision(head) {
       for (let obs of obstacles) {
-        if (obs.type === 'rock') {
-          if (head.x === obs.x && head.y === obs.y) return true;
-        } else if (obs.type === 'log') {
+        if (obs.type === 'rock' && head.x === obs.x && head.y === obs.y) return true;
+        if (obs.type === 'log') {
           if (obs.orientation === 'horizontal') {
             if (head.y === obs.y && (head.x === obs.x || head.x === obs.x + 1)) return true;
           } else {
@@ -209,24 +284,16 @@
       return false;
     }
 
+    // === ОТРИСОВКА ===
     function drawStrawberry(x, y) {
       const px = x * CELL_SIZE + CELL_SIZE / 2;
       const py = y * CELL_SIZE + CELL_SIZE / 2;
       const size = CELL_SIZE * 0.4;
-      
       ctx.fillStyle = '#ff4757';
-      ctx.beginPath();
-      ctx.arc(px, py + 1, size, 0, Math.PI * 2);
-      ctx.fill();
-      
+      ctx.beginPath(); ctx.arc(px, py + 1, size, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#2ed573';
-      ctx.beginPath();
-      ctx.ellipse(px - 2, py - 2, 2, 1.5, -0.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(px + 2, py - 2, 2, 1.5, 0.5, 0, Math.PI * 2);
-      ctx.fill();
-      
+      ctx.beginPath(); ctx.ellipse(px - 2, py - 2, 2, 1.5, -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(px + 2, py - 2, 2, 1.5, 0.5, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#ffa502';
       ctx.beginPath();
       ctx.arc(px - 1, py, 0.8, 0, Math.PI * 2);
@@ -241,21 +308,14 @@
           const px = obs.x * CELL_SIZE + CELL_SIZE / 2;
           const py = obs.y * CELL_SIZE + CELL_SIZE / 2;
           const radius = CELL_SIZE * 0.4;
-          
           ctx.fillStyle = '#7f8c8d';
-          ctx.beginPath();
-          ctx.arc(px, py, radius, 0, Math.PI * 2);
-          ctx.fill();
-          
+          ctx.beginPath(); ctx.arc(px, py, radius, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = '#95a5a6';
-          ctx.beginPath();
-          ctx.arc(px - 2, py - 2, radius * 0.3, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.beginPath(); ctx.arc(px - 2, py - 2, radius * 0.3, 0, Math.PI * 2); ctx.fill();
         } else if (obs.type === 'log') {
           const px = obs.x * CELL_SIZE;
           const py = obs.y * CELL_SIZE;
           const size = CELL_SIZE;
-          
           ctx.fillStyle = '#8b4513';
           if (obs.orientation === 'horizontal') {
             ctx.fillRect(px, py + 2, size * 2, size - 4);
@@ -273,180 +333,161 @@
     }
 
     function drawSnake() {
+      // Плавная интерполяция: визуальные позиции стремятся к логическим
+      const lerpSpeed = 0.25;
+      if (visualSnake.length !== snake.length) {
+        // Добавляем/удаляем сегменты
+        while (visualSnake.length < snake.length) {
+          const last = visualSnake[visualSnake.length - 1] || snake[0];
+          visualSnake.push({ x: last.x, y: last.y });
+        }
+        visualSnake.length = snake.length;
+      }
+      for (let i = 0; i < snake.length; i++) {
+        visualSnake[i].x += (snake[i].x - visualSnake[i].x) * lerpSpeed;
+        visualSnake[i].y += (snake[i].y - visualSnake[i].y) * lerpSpeed;
+      }
+
       snake.forEach((seg, i) => {
-        const px = seg.x * CELL_SIZE + CELL_SIZE / 2;
-        const py = seg.y * CELL_SIZE + CELL_SIZE / 2;
+        const vSeg = visualSnake[i];
+        const px = vSeg.x * CELL_SIZE + CELL_SIZE / 2;
+        const py = vSeg.y * CELL_SIZE + CELL_SIZE / 2;
         const radius = CELL_SIZE * 0.45;
-        
+
         const gradient = ctx.createRadialGradient(px, py, 0, px, py, radius);
         gradient.addColorStop(0, '#7bed9f');
         gradient.addColorStop(1, '#2ed573');
-        
         ctx.fillStyle = gradient;
-        ctx.beginPath();
-        ctx.arc(px, py, radius, 0, Math.PI * 2);
-        ctx.fill();
-        
+        ctx.beginPath(); ctx.arc(px, py, radius, 0, Math.PI * 2); ctx.fill();
+
         if (i === 0) {
           ctx.fillStyle = '#fff';
           const eyeOffset = 4;
           const eyeSize = 3;
-          
           if (dx === 1) {
-            ctx.beginPath();
-            ctx.arc(px + 3, py - eyeOffset, eyeSize, 0, Math.PI * 2);
-            ctx.arc(px + 3, py + eyeOffset, eyeSize, 0, Math.PI * 2);
-            ctx.fill();
-            
+            ctx.beginPath(); ctx.arc(px + 3, py - eyeOffset, eyeSize, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(px + 3, py + eyeOffset, eyeSize, 0, Math.PI * 2); ctx.fill();
             ctx.fillStyle = '#000';
-            ctx.beginPath();
-            ctx.arc(px + 4, py - eyeOffset, 1.5, 0, Math.PI * 2);
-            ctx.arc(px + 4, py + eyeOffset, 1.5, 0, Math.PI * 2);
-            ctx.fill();
-            
+            ctx.beginPath(); ctx.arc(px + 4, py - eyeOffset, 1.5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(px + 4, py + eyeOffset, 1.5, 0, Math.PI * 2); ctx.fill();
             if (isEating) {
-              ctx.strokeStyle = '#ff4757';
-              ctx.lineWidth = 2;
-              ctx.beginPath();
-              ctx.moveTo(px + 6, py);
-              ctx.lineTo(px + 10, py);
-              ctx.stroke();
+              ctx.strokeStyle = '#ff4757'; ctx.lineWidth = 2;
+              ctx.beginPath(); ctx.moveTo(px + 6, py); ctx.lineTo(px + 10, py); ctx.stroke();
             }
           } else if (dx === -1) {
-            ctx.beginPath();
-            ctx.arc(px - 3, py - eyeOffset, eyeSize, 0, Math.PI * 2);
-            ctx.arc(px - 3, py + eyeOffset, eyeSize, 0, Math.PI * 2);
-            ctx.fill();
-            
+            ctx.beginPath(); ctx.arc(px - 3, py - eyeOffset, eyeSize, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(px - 3, py + eyeOffset, eyeSize, 0, Math.PI * 2); ctx.fill();
             ctx.fillStyle = '#000';
-            ctx.beginPath();
-            ctx.arc(px - 4, py - eyeOffset, 1.5, 0, Math.PI * 2);
-            ctx.arc(px - 4, py + eyeOffset, 1.5, 0, Math.PI * 2);
-            ctx.fill();
-            
+            ctx.beginPath(); ctx.arc(px - 4, py - eyeOffset, 1.5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(px - 4, py + eyeOffset, 1.5, 0, Math.PI * 2); ctx.fill();
             if (isEating) {
-              ctx.strokeStyle = '#ff4757';
-              ctx.lineWidth = 2;
-              ctx.beginPath();
-              ctx.moveTo(px - 6, py);
-              ctx.lineTo(px - 10, py);
-              ctx.stroke();
+              ctx.strokeStyle = '#ff4757'; ctx.lineWidth = 2;
+              ctx.beginPath(); ctx.moveTo(px - 6, py); ctx.lineTo(px - 10, py); ctx.stroke();
             }
           } else if (dy === -1) {
-            ctx.beginPath();
-            ctx.arc(px - eyeOffset, py - 3, eyeSize, 0, Math.PI * 2);
-            ctx.arc(px + eyeOffset, py - 3, eyeSize, 0, Math.PI * 2);
-            ctx.fill();
-            
+            ctx.beginPath(); ctx.arc(px - eyeOffset, py - 3, eyeSize, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(px + eyeOffset, py - 3, eyeSize, 0, Math.PI * 2); ctx.fill();
             ctx.fillStyle = '#000';
-            ctx.beginPath();
-            ctx.arc(px - eyeOffset, py - 4, 1.5, 0, Math.PI * 2);
-            ctx.arc(px + eyeOffset, py - 4, 1.5, 0, Math.PI * 2);
-            ctx.fill();
-            
+            ctx.beginPath(); ctx.arc(px - eyeOffset, py - 4, 1.5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(px + eyeOffset, py - 4, 1.5, 0, Math.PI * 2); ctx.fill();
             if (isEating) {
-              ctx.strokeStyle = '#ff4757';
-              ctx.lineWidth = 2;
-              ctx.beginPath();
-              ctx.moveTo(px, py - 6);
-              ctx.lineTo(px, py - 10);
-              ctx.stroke();
+              ctx.strokeStyle = '#ff4757'; ctx.lineWidth = 2;
+              ctx.beginPath(); ctx.moveTo(px, py - 6); ctx.lineTo(px, py - 10); ctx.stroke();
             }
           } else if (dy === 1) {
-            ctx.beginPath();
-            ctx.arc(px - eyeOffset, py + 3, eyeSize, 0, Math.PI * 2);
-            ctx.arc(px + eyeOffset, py + 3, eyeSize, 0, Math.PI * 2);
-            ctx.fill();
-            
+            ctx.beginPath(); ctx.arc(px - eyeOffset, py + 3, eyeSize, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(px + eyeOffset, py + 3, eyeSize, 0, Math.PI * 2); ctx.fill();
             ctx.fillStyle = '#000';
-            ctx.beginPath();
-            ctx.arc(px - eyeOffset, py + 4, 1.5, 0, Math.PI * 2);
-            ctx.arc(px + eyeOffset, py + 4, 1.5, 0, Math.PI * 2);
-            ctx.fill();
-            
+            ctx.beginPath(); ctx.arc(px - eyeOffset, py + 4, 1.5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(px + eyeOffset, py + 4, 1.5, 0, Math.PI * 2); ctx.fill();
             if (isEating) {
-              ctx.strokeStyle = '#ff4757';
-              ctx.lineWidth = 2;
-              ctx.beginPath();
-              ctx.moveTo(px, py + 6);
-              ctx.lineTo(px, py + 10);
-              ctx.stroke();
+              ctx.strokeStyle = '#ff4757'; ctx.lineWidth = 2;
+              ctx.beginPath(); ctx.moveTo(px, py + 6); ctx.lineTo(px, py + 10); ctx.stroke();
             }
           }
         }
       });
     }
 
+    // === ИГРОВОЙ ЦИКЛ ===
     function gameLoop(timestamp) {
       if (isGameOver) return;
-      
+      if (!lastFrameTime) lastFrameTime = timestamp;
+      const delta = timestamp - lastFrameTime;
+      lastFrameTime = timestamp;
+
       if (timestamp - lastMoveTime > currentInterval) {
-        dx = nextDx;
-        dy = nextDy;
-        
-        const head = {x: snake[0].x + dx, y: snake[0].y + dy};
-        
+        dx = nextDx; dy = nextDy;
+        const head = { x: snake[0].x + dx, y: snake[0].y + dy };
+
         if (head.x < 0) head.x = GRID_SIZE - 1;
         if (head.x >= GRID_SIZE) head.x = 0;
         if (head.y < 0) head.y = GRID_SIZE - 1;
         if (head.y >= GRID_SIZE) head.y = 0;
-        
+
         if (snake.some(seg => seg.x === head.x && seg.y === head.y)) {
-          endGame();
-          return;
+          endGame(); return;
         }
-        
+
         snake.unshift(head);
-        
+
         if (checkObstacleCollision(head)) {
-          snake.length = Math.ceil(snake.length / 2);
+          snake.length = Math.max(3, Math.ceil(snake.length / 2));
+          playHit();
           if (navigator.vibrate) navigator.vibrate(50);
           tg.HapticFeedback?.impactOccurred('medium');
         } else if (head.x === food.x && head.y === food.y) {
           score++;
           scoreEl.textContent = score;
           updateSpeed();
-          
-          isEating = true;
-          eatTimer = 10;
-          
+          isEating = true; eatTimer = 10;
+          playEat();
           if (navigator.vibrate) navigator.vibrate(10);
           tg.HapticFeedback?.impactOccurred('light');
-          
           placeFood();
         } else {
           snake.pop();
         }
-        
         lastMoveTime = timestamp;
       }
-      
-      if (eatTimer > 0) {
-        eatTimer--;
-        if (eatTimer === 0) isEating = false;
-      }
-      
-      ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--tg-theme-secondary-bg-color').trim() || '#f0f0f0';
+
+      if (eatTimer > 0) { eatTimer--; if (eatTimer === 0) isEating = false; }
+
+      // Бежевый фон
+      ctx.fillStyle = '#f5f5dc';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      
+
       drawObstacles();
       drawStrawberry(food.x, food.y);
       drawSnake();
-      
-      requestAnimationFrame(gameLoop);
+
+      animationId = requestAnimationFrame(gameLoop);
     }
 
     function endGame() {
       isGameOver = true;
-      finalScoreEl.textContent = score;
-      gameOverScreen.style.display = 'flex';
-      
+      playGameOver();
       tg.HapticFeedback?.notificationOccurred('error');
-      tg.MainButton.setText('Играть снова 🔄').show();
+      if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+
+      if (score > record) {
+        record = score;
+        localStorage.setItem('snakeRecord', record);
+        recordEl.textContent = record;
+      }
+      finalScoreEl.textContent = score;
+      finalRecordEl.textContent = record;
+      gameOverScreen.classList.add('active');
+      tg.MainButton.hide();
     }
 
-    function resetGame() {
-      snake = [{x: 10, y: 10}];
+    function resetGame(level) {
+      currentLevel = level || currentLevel;
+      baseInterval = LEVELS[currentLevel].speed;
+      currentInterval = baseInterval;
+
+      snake = [{ x: 10, y: 10 }];
+      visualSnake = [{ x: 10, y: 10 }];
       dx = 1; dy = 0;
       nextDx = 1; nextDy = 0;
       score = 0;
@@ -454,30 +495,72 @@
       isGameOver = false;
       isEating = false;
       eatTimer = 0;
-      currentInterval = baseInterval;
-      gameOverScreen.style.display = 'none';
+      lastMoveTime = 0;
+      lastFrameTime = 0;
+
+      menuScreen.classList.remove('active');
+      gameOverScreen.classList.remove('active');
       tg.MainButton.hide();
+
       generateObstacles();
       placeFood();
-      lastMoveTime = performance.now();
-      requestAnimationFrame(gameLoop);
+
+      if (animationId) cancelAnimationFrame(animationId);
+      animationId = requestAnimationFrame(gameLoop);
     }
 
-    document.getElementById('btnUp').onclick = () => { if (dy !== 1) { nextDx = 0; nextDy = -1; } };
-    document.getElementById('btnDown').onclick = () => { if (dy !== -1) { nextDx = 0; nextDy = 1; } };
-    document.getElementById('btnLeft').onclick = () => { if (dx !== 1) { nextDx = -1; nextDy = 0; } };
-    document.getElementById('btnRight').onclick = () => { if (dx !== -1) { nextDx = 1; nextDy = 0; } };
+    // === УПРАВЛЕНИЕ ===
+    function setDirection(ndx, ndy) {
+      if (ndx === -dx && ndy === -dy) return; // нельзя развернуться на 180
+      nextDx = ndx; nextDy = ndy;
+    }
+
+    document.getElementById('btnUp').onclick = () => setDirection(0, -1);
+    document.getElementById('btnDown').onclick = () => setDirection(0, 1);
+    document.getElementById('btnLeft').onclick = () => setDirection(-1, 0);
+    document.getElementById('btnRight').onclick = () => setDirection(1, 0);
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowUp' && dy !== 1) { nextDx = 0; nextDy = -1; }
-      if (e.key === 'ArrowDown' && dy !== -1) { nextDx = 0; nextDy = 1; }
-      if (e.key === 'ArrowLeft' && dx !== 1) { nextDx = -1; nextDy = 0; }
-      if (e.key === 'ArrowRight' && dx !== -1) { nextDx = 1; nextDy = 0; }
+      if (e.key === 'ArrowUp') setDirection(0, -1);
+      if (e.key === 'ArrowDown') setDirection(0, 1);
+      if (e.key === 'ArrowLeft') setDirection(-1, 0);
+      if (e.key === 'ArrowRight') setDirection(1, 0);
     });
 
-    tg.MainButton.onClick(() => resetGame());
+    // === СВАЙПЫ ===
+    let touchStartX = 0, touchStartY = 0;
+    canvas.addEventListener('touchstart', (e) => {
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+      e.preventDefault();
+    }, { passive: false });
 
-    resetGame();
+    canvas.addEventListener('touchend', (e) => {
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      const absDx = Math.abs(dx), absDy = Math.abs(dy);
+      if (Math.max(absDx, absDy) < 20) return; // слишком короткий свайп
+      if (absDx > absDy) {
+        setDirection(dx > 0 ? 1 : -1, 0);
+      } else {
+        setDirection(0, dy > 0 ? 1 : -1);
+      }
+      e.preventDefault();
+    }, { passive: false });
+
+    // === МЕНЮ ===
+    document.querySelectorAll('.btn-menu[data-level]').forEach(btn => {
+      btn.onclick = () => resetGame(btn.dataset.level);
+    });
+    document.getElementById('btnPlayAgain').onclick = () => resetGame();
+    document.getElementById('btnToMenu').onclick = () => {
+      gameOverScreen.classList.remove('active');
+      menuScreen.classList.add('active');
+    };
+
+    // Разблокировка аудио по первому касанию (требование браузеров)
+    document.addEventListener('touchstart', () => { if (audioCtx.state === 'suspended') audioCtx.resume(); }, { once: true });
+    document.addEventListener('click', () => { if (audioCtx.state === 'suspended') audioCtx.resume(); }, { once: true });
   </script>
 </body>
 </html>
