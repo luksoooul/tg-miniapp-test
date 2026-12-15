@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Мой первый тест</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--tg-bg-color, #fff);
+      color: var(--tg-text-color, #000);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      text-align: center;
+    }
+    h1 { font-size: 24px; margin-bottom: 12px; }
+    p { font-size: 16px; color: var(--tg-hint-color, #888); margin-bottom: 24px; }
+    .counter {
+      font-size: 48px;
+      font-weight: bold;
+      margin: 20px 0;
+      color: var(--tg-theme-accent-text-color, #007AFF);
+    }
+    button.tap {
+      background: var(--tg-theme-button-color, #007AFF);
+      color: var(--tg-theme-button-text-color, #fff);
+      border: none;
+      padding: 14px 28px;
+      border-radius: 10px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      width: 100%;
+      max-width: 300px;
+    }
+    button.tap:active { opacity: 0.7; }
+  </style>
+</head>
+<body>
+  <h1>👋 Привет, <span id="username">Telegram!</span></h1>
+  <p>Твоё первое Mini App работает</p>
+  <div class="counter" id="count">0</div>
+  <button class="tap" id="tapBtn">Тапни сюда ⚡</button>
+
+  <script>
+    const tg = window.Telegram.WebApp;
+    tg.ready();
+    tg.expand();
+
+    // Приветствие по имени пользователя
+    if (tg.initDataUnsafe?.user?.first_name) {
+      document.getElementById('username').textContent = tg.initDataUnsafe.user.first_name;
+    }
+
+    // Счётчик + вибрация
+    let count = 0;
+    document.getElementById('tapBtn').addEventListener('click', () => {
+      count++;
+      document.getElementById('count').textContent = count;
+      if (navigator.vibrate) navigator.vibrate(15);
+      tg.HapticFeedback?.impactOccurred('light');
+    });
+
+    // Большая кнопка внизу (MainButton)
+    tg.MainButton.setText('Готово ✅').show();
+    tg.MainButton.onClick(() => {
+      tg.sendData(JSON.stringify({ taps: count }));
+      tg.close();
+    });
+  </script>
+</body>
+</html>
