@@ -2,77 +2,210 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Мой первый тест</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Змейка в Telegram</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--tg-theme-bg-color, #fff);
+      color: var(--tg-theme-text-color, #000);
       font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-      background: var(--tg-bg-color, #fff);
-      color: var(--tg-text-color, #000);
-      min-height: 100vh;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 20px;
-      text-align: center;
+      min-height: 100vh;
+      overflow: hidden;
+      touch-action: none; /* Отключаем зум и скролл на мобильных */
     }
-    h1 { font-size: 24px; margin-bottom: 12px; }
-    p { font-size: 16px; color: var(--tg-hint-color, #888); margin-bottom: 24px; }
-    .counter {
-      font-size: 48px;
+    .header {
+      font-size: 20px;
       font-weight: bold;
-      margin: 20px 0;
-      color: var(--tg-theme-accent-text-color, #007AFF);
+      margin-bottom: 15px;
     }
-    button.tap {
-      background: var(--tg-theme-button-color, #007AFF);
+    #gameCanvas {
+      background-color: var(--tg-theme-secondary-bg-color, #f0f0f0);
+      border-radius: 10px;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+    }
+    .controls {
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: 60px 60px 60px;
+      grid-template-rows: 60px 60px;
+      gap: 10px;
+    }
+    .btn {
+      background-color: var(--tg-theme-button-color, #3390ec);
       color: var(--tg-theme-button-text-color, #fff);
       border: none;
-      padding: 14px 28px;
-      border-radius: 10px;
-      font-size: 16px;
-      font-weight: 600;
+      border-radius: 12px;
+      font-size: 24px;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       cursor: pointer;
-      width: 100%;
-      max-width: 300px;
+      user-select: none;
     }
-    button.tap:active { opacity: 0.7; }
+    .btn:active { opacity: 0.7; }
+    .up { grid-column: 2; grid-row: 1; }
+    .left { grid-column: 1; grid-row: 2; }
+    .down { grid-column: 2; grid-row: 2; }
+    .right { grid-column: 3; grid-row: 2; }
+
+    /* Экран проигрыша */
+    #gameOverScreen {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.8);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      z-index: 10;
+    }
+    #gameOverScreen h2 { font-size: 32px; margin-bottom: 10px; }
+    #finalScore { font-size: 48px; font-weight: bold; color: #4caf50; margin-bottom: 30px; }
   </style>
 </head>
 <body>
-  <h1>👋 Привет, <span id="username">Telegram!</span></h1>
-  <p>Твоё первое Mini App работает</p>
-  <div class="counter" id="count">0</div>
-  <button class="tap" id="tapBtn">Тапни сюда ⚡</button>
+
+  <div class="header">Счёт: <span id="score">0</span></div>
+  
+  <canvas id="gameCanvas" width="300" height="300"></canvas>
+
+  <div class="controls">
+    <button class="btn up" id="btnUp">↑</button>
+    <button class="btn left" id="btnLeft">←</button>
+    <button class="btn down" id="btnDown">↓</button>
+    <button class="btn right" id="btnRight">→</button>
+  </div>
+
+  <div id="gameOverScreen">
+    <h2>Game Over!</h2>
+    <div>Твой результат:</div>
+    <div id="finalScore">0</div>
+  </div>
 
   <script>
     const tg = window.Telegram.WebApp;
     tg.ready();
     tg.expand();
 
-    // Приветствие по имени пользователя
-    if (tg.initDataUnsafe?.user?.first_name) {
-      document.getElementById('username').textContent = tg.initDataUnsafe.user.first_name;
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const gameOverScreen = document.getElementById('gameOverScreen');
+    const finalScoreEl = document.getElementById('finalScore');
+
+    const gridSize = 15;
+    const tileCount = canvas.width / gridSize;
+    
+    let snake = [{x: 10, y: 10}];
+    let food = {x: 15, y: 15};
+    let dx = 0, dy = 0;
+    let score = 0;
+    let gameInterval;
+    let isGameOver = false;
+
+    function drawGame() {
+      if (isGameOver) return;
+
+      // Движение
+      const head = {x: snake[0].x + dx, y: snake[0].y + dy};
+
+      // Проверка столкновений со стенами
+      if (head.x < 0 || head.x >= tileCount || head.y < 0 || head.y >= tileCount) {
+        return endGame();
+      }
+      // Проверка столкновений с собой
+      for (let i = 0; i < snake.length; i++) {
+        if (head.x === snake[i].x && head.y === snake[i].y) {
+          return endGame();
+        }
+      }
+
+      snake.unshift(head);
+
+      // Проверка еды
+      if (head.x === food.x && head.y === food.y) {
+        score++;
+        scoreEl.textContent = score;
+        if (navigator.vibrate) navigator.vibrate(10);
+        tg.HapticFeedback?.impactOccurred('light');
+        placeFood();
+      } else {
+        snake.pop();
+      }
+
+      // Отрисовка
+      ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--tg-theme-secondary-bg-color').trim() || '#f0f0f0';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = '#4caf50';
+      snake.forEach(part => ctx.fillRect(part.x * gridSize, part.y * gridSize, gridSize - 2, gridSize - 2));
+
+      ctx.fillStyle = '#ff5252';
+      ctx.fillRect(food.x * gridSize, food.y * gridSize, gridSize - 2, gridSize - 2);
     }
 
-    // Счётчик + вибрация
-    let count = 0;
-    document.getElementById('tapBtn').addEventListener('click', () => {
-      count++;
-      document.getElementById('count').textContent = count;
-      if (navigator.vibrate) navigator.vibrate(15);
-      tg.HapticFeedback?.impactOccurred('light');
+    function placeFood() {
+      food = {
+        x: Math.floor(Math.random() * tileCount),
+        y: Math.floor(Math.random() * tileCount)
+      };
+      // Не спавнить еду на змейке
+      for (let part of snake) {
+        if (part.x === food.x && part.y === food.y) placeFood();
+      }
+    }
+
+    function endGame() {
+      isGameOver = true;
+      clearInterval(gameInterval);
+      finalScoreEl.textContent = score;
+      gameOverScreen.style.display = 'flex';
+      
+      tg.HapticFeedback?.notificationOccurred('error');
+      tg.MainButton.setText('Играть снова 🔄').show();
+    }
+
+    function resetGame() {
+      snake = [{x: 10, y: 10}];
+      dx = 1; dy = 0; // Начинаем движение вправо
+      score = 0;
+      scoreEl.textContent = score;
+      isGameOver = false;
+      gameOverScreen.style.display = 'none';
+      tg.MainButton.hide();
+      placeFood();
+      clearInterval(gameInterval);
+      gameInterval = setInterval(drawGame, 120);
+    }
+
+    // Управление кнопками
+    document.getElementById('btnUp').onclick = () => { if (dy !== 1) { dx = 0; dy = -1; } };
+    document.getElementById('btnDown').onclick = () => { if (dy !== -1) { dx = 0; dy = 1; } };
+    document.getElementById('btnLeft').onclick = () => { if (dx !== 1) { dx = -1; dy = 0; } };
+    document.getElementById('btnRight').onclick = () => { if (dx !== -1) { dx = 1; dy = 0; } };
+
+    // Управление с клавиатуры (для теста на ПК)
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowUp' && dy !== 1) { dx = 0; dy = -1; }
+      if (e.key === 'ArrowDown' && dy !== -1) { dx = 0; dy = 1; }
+      if (e.key === 'ArrowLeft' && dx !== 1) { dx = -1; dy = 0; }
+      if (e.key === 'ArrowRight' && dx !== -1) { dx = 1; dy = 0; }
     });
 
-    // Большая кнопка внизу (MainButton)
-    tg.MainButton.setText('Готово ✅').show();
-    tg.MainButton.onClick(() => {
-      tg.sendData(JSON.stringify({ taps: count }));
-      tg.close();
-    });
+    // Кнопка Telegram MainButton
+    tg.MainButton.onClick(() => resetGame());
+
+    // Старт
+    resetGame();
   </script>
 </body>
 </html>
